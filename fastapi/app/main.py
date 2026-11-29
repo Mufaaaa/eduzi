@@ -35,6 +35,7 @@ gemini_client = genai.Client(
 model = joblib.load("app/models/best_model.joblib")
 scaler = joblib.load("app/models/scaler.joblib")
 encoder = joblib.load("app/models/Jenis Kelamin_encoder.joblib")
+label_encoder = joblib.load("app/models/Stunting_encoder.joblib")
 
 # =========================================
 # WHO GIZI BURUK CHECK
@@ -122,16 +123,15 @@ def predict(data: PredictionInput):
         ])[0]
 
         # =========================================
-        # DATAFRAME INPUT
+        # DATA NUMERIK UNTUK SCALER
+        # SCALER HANYA MENGGUNAKAN 3 FITUR
         # =========================================
 
-        input_data = pd.DataFrame([[
-            gender,
+        input_numerik = pd.DataFrame([[
             data.umur_bulan,
             data.tinggi_badan,
             data.berat_badan
         ]], columns=[
-            "Jenis Kelamin",
             "Umur (bulan)",
             "Tinggi Badan (cm)",
             "Berat Badan (kg)"
@@ -141,13 +141,38 @@ def predict(data: PredictionInput):
         # SCALING
         # =========================================
 
-        scaled_data = scaler.transform(input_data)
+        scaled_data = scaler.transform(input_numerik)
+
+        # =========================================
+        # GABUNGKAN GENDER DAN FITUR NUMERIK
+        # UNTUK INPUT MODEL DECISION TREE
+        # =========================================
+
+        input_model = pd.DataFrame([[
+            gender,
+            scaled_data[0][0],
+            scaled_data[0][1],
+            scaled_data[0][2]
+        ]], columns=[
+            "Jenis Kelamin",
+            "Umur (bulan)",
+            "Tinggi Badan (cm)",
+            "Berat Badan (kg)"
+        ])
 
         # =========================================
         # PREDICT MODEL
         # =========================================
 
-        prediction = model.predict(scaled_data)[0]
+        prediction_code = int(model.predict(input_model)[0])
+
+        # =========================================
+        # DECODE HASIL PREDIKSI
+        # =========================================
+
+        prediction_label = label_encoder.inverse_transform([
+            prediction_code
+        ])[0]
 
         # =========================================
         # CEK GIZI BURUK WHO
@@ -172,7 +197,7 @@ def predict(data: PredictionInput):
         # HASIL PREDIKSI
         # =========================================
 
-        if prediction == 1:
+        if prediction_label == "Stunting":
 
             result = "Stunting"
 
@@ -186,7 +211,7 @@ def predict(data: PredictionInput):
                 "agar pertumbuhan anak dapat lebih optimal."
             )
 
-        elif gizi_buruk:
+        elif prediction_label == "Gizi Buruk" or gizi_buruk:
 
             result = "Gizi Buruk"
 
@@ -202,7 +227,7 @@ def predict(data: PredictionInput):
 
         else:
 
-            result = "Gizi Baik (Normal)"
+            result = "Normal"
 
             penjelasan = (
                 "Gizi Baik (Normal) berarti asupan energi dan nutrisi anak "
@@ -233,7 +258,7 @@ Data anak:
 Jika status gizi adalah:
 - Stunting → fokus pada pertumbuhan tinggi badan dan nutrisi jangka panjang
 - Gizi Buruk → fokus pada peningkatan berat badan, protein, kalori, dan pemulihan gizi
-- Gizi Baik (Normal) → fokus mempertahankan pola hidup sehat
+- Normal → fokus mempertahankan pola hidup sehat
 
 Berikan rekomendasi dengan format berikut:
 
@@ -316,7 +341,7 @@ Gunakan paragraf singkat dan rapi.
 
         return {
             "prediction": result,
-            "prediction_code": int(prediction),
+            "prediction_code": prediction_code,
             "bmi": bmi,
             "penjelasan": penjelasan,
             "rekomendasi": rekomendasi

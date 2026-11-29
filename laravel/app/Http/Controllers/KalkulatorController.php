@@ -70,7 +70,39 @@ class KalkulatorController extends Controller
             ]
         );
 
+        // =========================================
+        // CEK RESPONSE FASTAPI
+        // =========================================
+
+        if (!$response->successful()) {
+            return redirect()->route('kalkulator')
+                ->withInput()
+                ->withErrors([
+                    'api' => 'Layanan prediksi gagal. Silakan coba kembali.'
+                ]);
+        }
+
         $hasil = $response->json();
+
+        // =========================================
+        // VALIDASI DATA RESPONSE
+        // =========================================
+
+        if (
+            !is_array($hasil) ||
+            !isset($hasil['prediction'])
+        ) {
+            \Log::error('Response FastAPI tidak sesuai', [
+                'status' => $response->status(),
+                'body' => $response->body(),
+            ]);
+
+            return back()
+                ->withInput()
+                ->withErrors([
+                    'api' => 'Data hasil prediksi tidak valid. Silakan coba kembali.'
+                ]);
+        }
 
         // =========================================
         // SIMPAN HASIL KALKULATOR
@@ -81,11 +113,11 @@ class KalkulatorController extends Controller
 
             'hasil_prediksi' => $hasil['prediction'],
 
-            'penjelasan' => $hasil['penjelasan'],
+            'penjelasan' => $hasil['penjelasan'] ?? null,
 
-            'rekomendasi' => $hasil['rekomendasi'],
+            'rekomendasi' => $hasil['rekomendasi'] ?? null,
 
-            'bmi' => $hasil['bmi'],
+            'bmi' => $hasil['bmi'] ?? null,
         ]);
 
         // =========================================
@@ -93,8 +125,8 @@ class KalkulatorController extends Controller
         // =========================================
 
         return view('kalkulator', [
-        'hasil' => $hasil,
-        'input' => $request->all(),
-    ]);
+            'hasil' => $hasil,
+            'input' => $request->all(),
+        ]);
     }
 }

@@ -83,7 +83,8 @@ Route::view('/kebijakan-privasi', 'auth.privacy')
     Route::get('/kalkulator', [KalkulatorController::class, 'index'])
         ->name('kalkulator');
 
-    Route::post('/predict', [KalkulatorController::class, 'predict']);
+    Route::post('/predict', [KalkulatorController::class, 'predict'])
+        ->name('predict');
 
     // Komunitas
     Route::get('/komunitas', [KomunitasController::class, 'index'])
