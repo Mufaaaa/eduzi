@@ -18,6 +18,7 @@ use App\Http\Controllers\ForgotPasswordController;
 use App\Http\Controllers\PosyanduController;
 use App\Http\Controllers\PemantauanController;
 use App\Http\Middleware\PreventAuthPageCache;
+use App\Http\Controllers\ChatbotController;
 
 // ======================================================
 // HALAMAN UTAMA
@@ -161,5 +162,15 @@ Route::middleware(['auth', PreventAuthPageCache::class])->group(function () {
 // ======================================================
 // GEMINI CHAT
 // ======================================================
+
+// Route utama Deep-Chat (Bisa diakses Guest maupun User Login)
 Route::post('/deep-chat', [GeminiChatController::class, 'handle'])
+    ->middleware('throttle:chatbot')
     ->name('deep-chat');
+
+// Endpoint Riwayat & Sinkronisasi Cache Browser -> Database
+Route::get('/deep-chat/history', [GeminiChatController::class, 'getSessions']);
+Route::get('/deep-chat/history/{sessionId}', [GeminiChatController::class, 'getSessionMessages']);
+Route::delete('/deep-chat/history/{sessionId}', [GeminiChatController::class, 'deleteSession']);
+Route::post('/deep-chat/sync', [GeminiChatController::class, 'syncGuestHistory'])
+    ->middleware('auth');

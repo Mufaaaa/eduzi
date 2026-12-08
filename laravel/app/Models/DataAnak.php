@@ -22,7 +22,7 @@ class DataAnak extends Model
 
     public function hasilKalkulator()
     {
-        return $this->hasOne(HasilKalkulator::class, 'id_anak');
+        return $this->hasMany(HasilKalkulator::class, 'id_anak');
     }
 
     public function user()
