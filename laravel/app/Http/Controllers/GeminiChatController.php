@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use App\Models\RiwayatChatbot;
 use App\Models\Artikel;
@@ -23,7 +24,7 @@ class GeminiChatController extends Controller
 
         $apiKey = config('services.gemini.key');
         if (!$apiKey) {
-            return response()->json(['text' => 'GEMINI_API_KEY belum diset.'], 500);
+            return response()->json(['error' => 'GEMINI_API_KEY belum diset.'], 500);
         }
 
         // 1. SUSUN RIWAYAT PESAN DENGAN SLIDING WINDOW (8 PESAN TERAKHIR)
@@ -65,10 +66,16 @@ class GeminiChatController extends Controller
         // 3. AMBIL REFERENSI PDF KEMENKES DARI MYSQL (RAG) + ARTIKEL EDUZI DINAMIS
         $ragContext = '';
         if ($lastUserText !== 'Halo!') {
-            $chunks = $chatbot->retrieveRelevantChunks($lastUserText);
-            foreach ($chunks as $item) {
-                $c = $item['chunk'];
-                $ragContext .= "[Sumber: {$c->source_document} | {$c->page_reference}]\n{$c->content}\n\n";
+            try {
+                $chunks = $chatbot->retrieveRelevantChunks($lastUserText);
+                foreach ($chunks as $item) {
+                    $c = $item['chunk'];
+                    $ragContext .= "[Sumber: {$c->source_document} | {$c->page_reference}]\n{$c->content}\n\n";
+                }
+            } catch (\Throwable $e) {
+                Log::warning('RAG retrieveRelevantChunks gagal, menggunakan cadangan statis.', [
+                    'error' => $e->getMessage(),
+                ]);
             }
         }
 
@@ -124,7 +131,7 @@ class GeminiChatController extends Controller
             ])->post($url . '?key=' . $apiKey, $payload);
 
             if (!$resp->ok()) {
-                return response()->json(['text' => 'Maaf, asisten sedang sibuk. Silakan coba beberapa saat lagi.'], 500);
+                return response()->json(['error' => 'Maaf, asisten sedang sibuk. Silakan coba beberapa saat lagi.'], 500);
             }
 
             $data  = $resp->json();
@@ -132,7 +139,7 @@ class GeminiChatController extends Controller
 
             // 6. SIMPAN RIWAYAT JIKA USER LOGIN (DENGAN AUTO-TITLE SESI)
             if (Auth::check() && $lastUserText !== 'Halo!') {
-                $sessionId = $request->input('session_id', 'session_' . time());
+                $sessionId = $request->input('session_id') ?: 'session_' . time();
 
                 $existingSession = RiwayatChatbot::where('user_id', Auth::id())
                     ->where('session_id', $sessionId)
@@ -154,7 +161,8 @@ class GeminiChatController extends Controller
             return response()->json(['text' => $reply], Response::HTTP_OK);
 
         } catch (\Exception $e) {
-            return response()->json(['text' => 'Maaf, terjadi kesalahan koneksi server.'], 500);
+            Log::error('GeminiChatController error', ['error' => $e->getMessage()]);
+            return response()->json(['error' => 'Maaf, terjadi kesalahan koneksi server.'], 500);
         }
     }
 
@@ -166,9 +174,9 @@ class GeminiChatController extends Controller
         }
 
         $sessions = RiwayatChatbot::where('user_id', Auth::id())
-            ->select('session_id', 'judul')
-            ->selectRaw('MAX(created_at) as last_active')
-            ->groupBy('session_id', 'judul')
+            ->select('session_id')
+            ->selectRaw('MAX(judul) as judul, MAX(created_at) as last_active')
+            ->groupBy('session_id')
             ->orderByDesc('last_active')
             ->get();
 
@@ -228,20 +236,17 @@ class GeminiChatController extends Controller
         $sessionId = $validated['session_id'];
         $messages  = $validated['messages'];
 
-        // Cek apakah sesi ini sudah pernah disinkronkan agar tidak duplikat
-        $alreadyExists = RiwayatChatbot::where('user_id', Auth::id())
+        $existingSession = RiwayatChatbot::where('user_id', Auth::id())
             ->where('session_id', $sessionId)
-            ->exists();
+            ->first();
 
-        if ($alreadyExists) {
-            return response()->json(['status' => 'already_synced']);
-        }
-
-        $judulSesi = 'Konsultasi Gizi';
-        foreach ($messages as $m) {
-            if (($m['role'] ?? '') === 'user' && !empty(trim($m['text'] ?? ''))) {
-                $judulSesi = Str::limit(trim($m['text']), 45, '...');
-                break;
+        $judulSesi = $existingSession?->judul ?: 'Konsultasi Gizi';
+        if (!$existingSession) {
+            foreach ($messages as $m) {
+                if (($m['role'] ?? '') === 'user' && !empty(trim($m['text'] ?? ''))) {
+                    $judulSesi = Str::limit(trim($m['text']), 45, '...');
+                    break;
+                }
             }
         }
 

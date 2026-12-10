@@ -251,7 +251,46 @@
             localStorage.setItem(STORAGE_GUEST_CACHE, JSON.stringify(msgs));
         }
 
-        // SINKRONISASI OTOMATIS: Jika user baru login dan punya riwayat di cache browser
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        async function renderMessages(messages) {
+            if (!deepchatEl || !Array.isArray(messages) || messages.length === 0) return;
+            await customElements.whenDefined('deep-chat');
+            if (typeof deepchatEl.addMessage === 'function') {
+                messages.forEach(msg => {
+                    deepchatEl.addMessage({ text: msg.text, role: msg.role });
+                });
+            }
+        }
+
+        async function loadActiveSessionFromServer() {
+            try {
+                const res = await fetch(`/deep-chat/history/${encodeURIComponent(currentSessionId)}`, {
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                if (!res.ok) return false;
+                const data = await res.json();
+                if (data.messages && data.messages.length > 0) {
+                    if (deepchatEl && typeof deepchatEl.clearMessages === 'function') {
+                        deepchatEl.clearMessages();
+                    }
+                    await renderMessages(data.messages);
+                    return true;
+                }
+            } catch (err) {
+                console.error('Gagal memuat sesi aktif:', err);
+            }
+            return false;
+        }
+
+        // SINKRONISASI & PEMULIHAN RIWAYAT: Guest -> DB saat login, atau pulihkan sesi aktif saat reload
         async function syncGuestCacheIfLoggedIn() {
             const cachedMessages = getGuestCache();
             if (isAuthenticated && cachedMessages.length > 0) {
@@ -271,27 +310,22 @@
 
                     if (res.ok) {
                         localStorage.removeItem(STORAGE_GUEST_CACHE);
-                        // Tampilkan ulang percakapan yang baru tersimpan ke dalam deep-chat
-                        if (deepchatEl && typeof deepchatEl.addMessage === 'function') {
-                            cachedMessages.forEach(msg => {
-                                deepchatEl.addMessage({ text: msg.text, role: msg.role });
-                            });
+                        const loaded = await loadActiveSessionFromServer();
+                        if (!loaded) {
+                            await renderMessages(cachedMessages);
                         }
                     }
                 } catch (err) {
                     console.error('Gagal menyinkronkan riwayat tamu:', err);
                 }
+            } else if (isAuthenticated) {
+                await loadActiveSessionFromServer();
             } else if (!isAuthenticated && cachedMessages.length > 0) {
-                // Jika masih guest & refresh halaman, pulihkan chat dari cache browser
-                setTimeout(() => {
-                    if (deepchatEl && typeof deepchatEl.addMessage === 'function') {
-                        cachedMessages.forEach(msg => {
-                            deepchatEl.addMessage({ text: msg.text, role: msg.role });
-                        });
-                    }
-                }, 300);
+                await renderMessages(cachedMessages);
             }
         }
+
+        let pendingGuestUserText = null;
 
         if (deepchatEl) {
             deepchatEl.requestInterceptor = (requestDetails) => {
@@ -301,36 +335,30 @@
                     ...(idAnak ? { id_anak: idAnak } : {})
                 };
 
-                // Simpan pesan user ke cache browser jika belum login
+                // Catat sementara pesan user agar hanya disimpan jika respons AI sukses
                 if (!isAuthenticated && requestDetails.body?.messages) {
                     const msgs = requestDetails.body.messages;
                     const lastMsg = msgs[msgs.length - 1];
                     if (lastMsg && lastMsg.role === 'user') {
-                        const cache = getGuestCache();
-                        cache.push({ role: 'user', text: lastMsg.text });
-                        saveGuestCache(cache);
+                        pendingGuestUserText = lastMsg.text;
                     }
                 }
 
                 return requestDetails;
-
-                if (!response || typeof response !== 'object') {
-                    return response;
-                }
-                if (!isAuthenticated && response.text) {
-                    const cache = getGuestCache();
-                    cache.push({ role: 'ai', text: response.text });
-                    saveGuestCache(cache);
-                }
-                return response;
             };
 
-            // Simpan balasan AI ke cache browser jika belum login
+            // Simpan pasangan pesan user + balasan AI ke cache browser jika belum login
             deepchatEl.responseInterceptor = (response) => {
                 if (!isAuthenticated && response && response.text) {
                     const cache = getGuestCache();
+                    if (pendingGuestUserText) {
+                        cache.push({ role: 'user', text: pendingGuestUserText });
+                        pendingGuestUserText = null;
+                    }
                     cache.push({ role: 'ai', text: response.text });
                     saveGuestCache(cache);
+                } else if (!isAuthenticated && response && response.error) {
+                    pendingGuestUserText = null;
                 }
                 return response;
             };
@@ -448,16 +476,20 @@
                     return;
                 }
 
-                historyList.innerHTML = data.sessions.map(item => `
+                historyList.innerHTML = data.sessions.map(item => {
+                    const safeSessionId = escapeHtml(item.session_id);
+                    const safeJudul = escapeHtml(item.judul || 'Percakapan Gizi');
+                    return `
                     <div class="flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 hover:bg-slate-200 transition ${item.session_id === currentSessionId ? 'bg-emerald-50 text-emerald-700 font-medium' : ''}">
-                        <button type="button" onclick="selectChatSession('${item.session_id}')" class="flex-1 text-left truncate">
-                            ${item.judul || 'Percakapan Gizi'}
+                        <button type="button" onclick="selectChatSession('${safeSessionId}')" class="flex-1 text-left truncate">
+                            ${safeJudul}
                         </button>
-                        <button type="button" onclick="deleteChatSession('${item.session_id}')" title="Hapus" class="text-slate-400 hover:text-red-500 px-1">
+                        <button type="button" onclick="deleteChatSession('${safeSessionId}')" title="Hapus" class="text-slate-400 hover:text-red-500 px-1">
                             &times;
                         </button>
                     </div>
-                `).join('');
+                `;
+                }).join('');
             } catch (e) {
                 historyList.innerHTML = '<p class="text-slate-400 text-center py-6">Gagal memuat riwayat.</p>';
             }

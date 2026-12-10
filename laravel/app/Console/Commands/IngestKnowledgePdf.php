@@ -18,6 +18,7 @@ class IngestKnowledgePdf extends Command
         if ($this->option('fresh')) {
             KnowledgeChunk::truncate();
             Cache::forget('eduzi_knowledge_chunks');
+            Cache::store('file')->forget('eduzi_knowledge_vectors');
             $this->warn('Tabel knowledge_chunks dikosongkan.');
         }
 
@@ -95,6 +96,7 @@ class IngestKnowledgePdf extends Command
         }
 
         Cache::forget('eduzi_knowledge_chunks');
+        Cache::store('file')->forget('eduzi_knowledge_vectors');
         $this->info('Selesai! Seluruh knowledge base Kemenkes berhasil disimpan ke MySQL.');
 
         return self::SUCCESS;

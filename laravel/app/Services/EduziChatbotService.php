@@ -61,25 +61,57 @@ class EduziChatbotService
             return [];
         }
 
-        // Cache seluruh chunk di memory selama 1 jam agar tidak query berat tiap chat
-        $chunks = Cache::remember('eduzi_knowledge_chunks', 3600, function () {
-            return KnowledgeChunk::select('id', 'source_document', 'category', 'page_reference', 'content', 'embedding')->get();
+        // Cache vektor ringkas (id + packed binary floats) di file cache agar tidak melebihi batas MEDIUMTEXT tabel cache MySQL
+        $cachedVectors = Cache::store('file')->remember('eduzi_knowledge_vectors', 3600, function () {
+            return KnowledgeChunk::select('id', 'embedding')
+                ->get()
+                ->map(fn ($chunk) => [
+                    'id' => $chunk->id,
+                    'vec' => is_array($chunk->embedding) ? pack('f*', ...$chunk->embedding) : '',
+                ])
+                ->all();
         });
 
         $scored = [];
-        foreach ($chunks as $chunk) {
-            $similarity = $this->cosineSimilarity($queryVector, $chunk->embedding);
+        foreach ($cachedVectors as $item) {
+            if (empty($item['vec'])) {
+                continue;
+            }
+            $embedding = array_values(unpack('f*', $item['vec']));
+            $similarity = $this->cosineSimilarity($queryVector, $embedding);
             if ($similarity >= 0.45) { // Ambang batas relevansi minimum
                 $scored[] = [
-                    'chunk' => $chunk,
+                    'id' => $item['id'],
                     'score' => $similarity,
                 ];
             }
         }
 
         usort($scored, fn($a, $b) => $b['score'] <=> $a['score']);
+        $topScored = array_slice($scored, 0, $topK);
 
-        return array_slice($scored, 0, $topK);
+        if (empty($topScored)) {
+            return [];
+        }
+
+        $topIds = array_column($topScored, 'id');
+        $chunksById = KnowledgeChunk::select('id', 'source_document', 'category', 'page_reference', 'content')
+            ->whereIn('id', $topIds)
+            ->get()
+            ->keyBy('id');
+
+        $results = [];
+        foreach ($topScored as $item) {
+            $chunk = $chunksById->get($item['id']);
+            if ($chunk) {
+                $results[] = [
+                    'chunk' => $chunk,
+                    'score' => $item['score'],
+                ];
+            }
+        }
+
+        return $results;
     }
 
     /**
